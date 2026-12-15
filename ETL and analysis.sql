@@ -1,3 +1,65 @@
+/*
+Questions to Answer
+
+(01) Which violations are most common, and where do they occur most frequently?
+
+(02) Which cuisines and neighborhoods have the lowest food safety performance?
+
+(03) How do restaurant grades and violations vary across boroughs and over time?
+
+(04) Where should the city focus inspections, policies, or education to improve food safety?
+
+Here’s what you should do:
+
+Data Preparation
+
+(11) Handle missing values (e.g., missing cuisine description or grades).
+
+(12) Standardize cuisine names (e.g., “Chinese” vs “Asian/Chinese”).
+
+(13) Convert inspection and grade dates to proper datetime format.
+
+Overall Insights
+
+(21) Count the total number of inspections by borough.
+
+(22) Calculate the distribution of grades (A, B, C, etc.) across NYC.
+
+(23) Identify the most common inspection types (Initial, Re-inspection, Pre-permit).
+
+Violation Analysis
+
+(31) Find the top 10 most frequent violations (e.g., “Evidence of mice,” “Improper food temperature”).
+
+(32) Compare critical vs. non-critical violations.
+
+(33) See which boroughs or neighborhoods have the highest rate of critical violations.
+
+Cuisine Analysis
+
+(41) Compare grades by cuisine type (e.g., Chinese vs American vs Italian).
+
+(42) Find the top 5 cuisines with the lowest average scores.
+
+(43) Identify cuisines with the highest proportion of “Critical” violations.
+
+Geographic & Time Trends
+
+(51) Visualize restaurant grades across boroughs (map or bar chart).
+
+(52) Check if violations or scores have improved or worsened over time.
+
+(53) Highlight if certain neighborhoods consistently perform worse.
+
+Recommendations
+
+(61) Suggest where targeted inspections or public health campaigns should focus.
+
+(62) Identify cuisines/areas where more food safety training could reduce risks.
+
+(63) Highlight policy opportunities (e.g., stricter enforcement in high-violation zones).
+*/
+
 show variables like "local_infile" ;
 SHOW VARIABLES LIKE 'secure_file_priv';
 set global local_infile = 1;
@@ -147,7 +209,7 @@ set inspection_id = concat(camis, "###", inspection_date) where
 inspection_id is null;
 
 alter table new_york_food_inspection.raw_data
- add column inspection_date2 text;
+ add column inspection_date2 date;
 
 update new_york_food_inspection.raw_data
 set inspection_date2 = STR_TO_DATE(inspection_date, '%m/%d/%Y')
@@ -158,37 +220,65 @@ select YEAR(inspection_date2) as Inspection_Year, count(*) as entries
 from new_york_food_inspection.raw_data
 group by Inspection_Year
 order by Inspection_Year;  
-# it looks like 2022 - 2025 are the entries were all inspections are entered. This goes with the statement from the data dict that this covers 3 years , althought the years are nWe restrict  
+# it looks like 2022 - 2025 are the entries were all inspections are entered. This goes with the statement from the data dict that this covers 3 years. Most Likely 2022 and 2025 are not complete 
+
+select year(inspection_date2) as year, count(distinct inspection_id) as c
+from raw_data  
+group by year
+order by c DESC;
+
+CREATE table New_york_food_inspection.clean_inspections
+AS Select * from new_york_food_inspection.raw_data
+where YEAR(inspection_date2) in (2022, 2023, 2024, 2025);
+
+# see how we are distributed
+select max(inspection_date), min(inspection_date)
+from new_york_food_inspection.clean_inspections;
+ 
+
+# answer (13), note that we will not use the grade date  
+# going forward, we want the inspection_date column to be a real column, so we copy every back from the temporary 
+ALTER TABLE New_york_food_inspection.clean_inspections
+DROP COLUMN inspection_date;
+
+ALTER TABLE New_york_food_inspection.clean_inspections
+RENAME COLUMN inspection_date2   TO inspection_date;
+
+
+ALTER TABLE new_york_food_inspection.clean_inspections
+  ADD INDEX idx_camis (camis(20)),
+  ADD INDEX idx_insp  (inspection_id(40)),
+  ADD INDEX idx_boro  (boro(20)),
+  ADD INDEX idx_nta   (nta(20)),
+  ADD INDEX idx_date  (inspection_date);
 
 ###########################################################################################################################################################################
 # this is where the data starts 
-CREATE table clean_inspections 
-AS Select * from raw_data
-where YEAR(inspection_date2) in (2022, 2023, 2024, 2025);
 
-# lets see how many entries we eliminated
-Select  (Select count(*) from raw_data) as orig_size , count(*) as reduced_size,  abs(count(*) - (Select count(*) from raw_data)) as elim_entries
-from clean_inspections; 
 
-# lets clean up the cusine_descriptions 
+# lets see how the clean data compares to the original size: How many entries are eliminated?
+Select  (Select count(*) from raw_data) as orig_size , count(*) as reduced_size,  abs(count(*) - (Select count(*) from new_york_food_inspection.raw_data)) as elim_entries
+from New_york_food_inspection.clean_inspections; 
+
+# lets clean up the cusine_descriptions and answer (11) and (12) 
 select count(distinct cuisine_description) as number_of_cuisines
-from clean_inspections; 
+from New_york_food_inspection.clean_inspections; 
 
 select cuisine_description, count(cuisine_description) as number_restaurants 
-from clean_inspections
+from New_york_food_inspection.clean_inspections
 group by cuisine_description
 order by number_restaurants desc; 
 
 
 select count(*) as not_categorized
-from clean_inspections
+from New_york_food_inspection.clean_inspections 
 where cuisine_description in ("", "Other","Not Listed/Not Applicable"); 
 
- 
-alter table clean_inspections 
+alter table New_york_food_inspection.clean_inspections
  add column cuisine_type text;
- 
-update clean_inspections set cuisine_type = (case  CUISINE_DESCRIPTION 
+   
+update New_york_food_inspection.clean_inspections
+      set cuisine_type = (case  CUISINE_DESCRIPTION 
 											   when "African" then "African"
                                                when "Afghan" then "African"
                                                when "Armenian"  then "African"
@@ -203,7 +293,6 @@ update clean_inspections set cuisine_type = (case  CUISINE_DESCRIPTION
                                                when "Southwestern" then "American" 
                                                when "Steakhouse"then "American" 
                                                when "New American"then "American" 
-                                               when "Hamburgers" then "Hamburgers" 
                                                when "Barbecue" then "American" 
                                                when "Soul Food" then "American"
                                                when "Hamburgers" then "Hamburgers" 
@@ -212,7 +301,6 @@ update clean_inspections set cuisine_type = (case  CUISINE_DESCRIPTION
                                                when "Nuts/Confectionary" then "Bakery" 
                                                when "Donuts" then "Bakery" 
 											   when "Mexican" then "Mexican"
-                                               when "Chimichurri" then "Mexican" 
                                                when "Tex-Mex" then "Mexican"
                                                when  "Haute Cuisine"  then "European"  
                                                when "French" then "European" 
@@ -248,6 +336,7 @@ update clean_inspections set cuisine_type = (case  CUISINE_DESCRIPTION
                                                when  "Tapas" then "Latin American"
                                                when "Peruvian" then "Latin American"
                                                when  "Chilean" then "Latin American"
+                                               when "Chimichurri" then "Latin American"
                                                when  "Coffee/Tea" then "Coffee/Tea"
                                                when "Mediterranean" then "Mediterranean"
                                                when "Middle Eastern" then "Mediterranean"
@@ -276,43 +365,55 @@ update clean_inspections set cuisine_type = (case  CUISINE_DESCRIPTION
                                                when    "Vegan" then "Vegetarian"
                                                when     "Frozen Desserts" then  "Frozen Desserts"
                                                end );
-                                               
-update clean_inspections set cuisine_type = "Mexican" where  DBA like "%Mexican%" and cuisine_type is null;
-update clean_inspections set cuisine_type = "Mexican" where  DBA like "%Taco%" and cuisine_type is null;
-update clean_inspections set cuisine_type = "Asian" where  DBA like "%Taiwan%" and cuisine_type is null;
-update clean_inspections set cuisine_type = "Pizza" where  DBA like "%Pizza%" and cuisine_type is null;
+
+                                                
+update clean_inspections set cuisine_type = "Mexican" where  (DBA like "%Mexican%" or  DBA like "%Taco%") and cuisine_type is null;
+
+update clean_inspections set cuisine_type = "Asian" where  (DBA like "%Taiwan%" or DBA like "%China%" or DBA like "%Asia%" or DBA like "%Sushi%" or DBA like "%Hong Kong%") and cuisine_type is null;
+update clean_inspections set cuisine_type = "Pizza" where  DBA like "%Pizz%" and cuisine_type is null;
 update clean_inspections set cuisine_type = "Chicken" where  DBA like "%Chicken%"and cuisine_type is null;
-update clean_inspections set cuisine_type = "Bar" where  DBA like "% Bar %"and cuisine_type is null;
-update clean_inspections set cuisine_type = "Bar" where  DBA like "% Bar"and cuisine_type is null;
-update clean_inspections set cuisine_type = "Bar" where  DBA like "%Lounge%" and cuisine_type is null;
+update clean_inspections set cuisine_type = "Bar" where  (DBA like "% Bar %" or DBA like "% Bar" or DBA like "%Lounge%") and cuisine_type is null;
 update clean_inspections set cuisine_type = "Subs&Salad" where  DBA like "%Deli%" and cuisine_type is null;
 update clean_inspections set cuisine_type = "Bakery" where  DBA like "%Pretzels%" and cuisine_type is null;
 update clean_inspections set cuisine_type = "Bakery" where  DBA like "%Bakery%" and cuisine_type is null;
 update clean_inspections set cuisine_type = "Pancakes/Waffles" where  DBA like "%Crepes%" and cuisine_type is null;
 update clean_inspections set cuisine_type = "Juice" where  DBA like "%Juice%" and cuisine_type is null;
-update clean_inspections set cuisine_type = "Hamburgers" where  DBA like "%Wendy's%" and cuisine_type is null;
-update clean_inspections set cuisine_type = "Hamburgers" where  DBA like "%Five Guys%" and cuisine_type is null;
+update clean_inspections set cuisine_type = "Hamburgers" where  (DBA like "%Wendy's%" or DBA like "%Five Guys%" or DBA like "%Burger%") and cuisine_type is null;
 update clean_inspections set cuisine_type = "Bakery" where  DBA like "%Dunkin%" and cuisine_type is null;
-
+update clean_inspections set cuisine_type = "Coffee/Tea" where  (DBA like "%Cafe%" or DBA like "%Coffee%"  or DBA like "% Tea%" or DBA like "%starbucks%")  and cuisine_type is null;
 
 # LET'S CHECK HOW GOOD WE DID 
 
-SELECT *
+SELECT cuisine_description, count(*) as not_attached 
 from  New_york_food_inspection.clean_inspections
 where cuisine_type is Null 
-limit 200;
+group by cuisine_description;
 
-SELECT count(*)
+SELECT count(*) as unassigned
 from  New_york_food_inspection.clean_inspections
 where cuisine_type is Null ;
 
+SELECT max(cuisine_description), DBA, count(*)
+from  New_york_food_inspection.clean_inspections
+where cuisine_type is Null 
+group by DBA
+order by count(*) desc;
+
 SELECT count(distinct cuisine_type)
 from  New_york_food_inspection.clean_inspections;
+
+ALTER TABLE new_york_food_inspection.clean_inspections
+  ADD COLUMN score_num DECIMAL(5,2);
+
+UPDATE new_york_food_inspection.clean_inspections
+SET score_num = CAST(NULLIF(TRIM(score), '') AS DECIMAL(5,2));
+
 
 #############################################################################################################
 # Start of the actual analysis 
 #############################################################################################################
 
+# Answer (21) 
 # calculate the inspections and the restarants for each boro 
 select boro, count(distinct inspection_id) as inspections,  count(distinct CAMIS) as restaurants, round(count(distinct inspection_id) / count(distinct CAMIS),2) as ratio_inspections_restarants
 from new_york_food_inspection.clean_inspections
@@ -322,46 +423,75 @@ group by  boro;
 select count(distinct inspection_id) as inspections,  count(distinct CAMIS) as restaurants, round(count(distinct inspection_id) / count(distinct CAMIS),2) as ratio_inspections_restarants
 from new_york_food_inspection.clean_inspections; 
 
+# answer (22)
+# calculating the grade distribution per inspection boro 
+WITH insp AS (
+  SELECT inspection_id,
+         MAX(boro)  AS boro,
+         MAX(grade) AS grade
+  FROM new_york_food_inspection.clean_inspections
+  GROUP BY inspection_id
+)
+SELECT boro,
+       COUNT(inspection_id) AS graded_inspections,
+       ROUND(100 * SUM(grade = 'A') / COUNT(*), 2) AS pct_a,
+       ROUND(100 * SUM(grade = 'B') / COUNT(*), 2) AS pct_b,
+       ROUND(100 * SUM(grade = 'C') / COUNT(*), 2) AS pct_c
+FROM insp
+WHERE grade IN ('A','B','C')
+GROUP BY boro
+ORDER BY pct_a DESC; 
+
+# Answer (23) 
+# find most common inspection types and their percentage 
+with inspection_class as (Select max(INSPECTION_TYPE) as INSPECTION_TYPE, inspection_id  
+from new_york_food_inspection.clean_inspections
+group by  inspection_id) 
+select inspection_type, 
+ count(inspection_id) as inspections, 
+ round(100 * count(inspection_id) / (select count(inspection_id) from inspection_class) , 2) as inspect_pct  
+from inspection_class
+group by INSPECTION_TYPE
+order by inspections desc
+limit 5 ; 
+ 
 # calculate the inspections and the restarants for each boro per year 
 
-select year(inspection_date2) as year, boro,  count(distinct inspection_id) as inspections,  count(distinct CAMIS) as restaurants, count(distinct inspection_id) / count(distinct CAMIS) as ratio_inspections_restarants
+select year(inspection_date) as year, boro,  count(distinct inspection_id) as inspections,  count(distinct CAMIS) as restaurants, count(distinct inspection_id) / count(distinct CAMIS) as ratio_inspections_restarants
 from new_york_food_inspection.clean_inspections
-group by  year(inspection_date2), boro ; 
+group by  year(inspection_date), boro ; 
 
+# Answer (31) 
 # get the 10 most common inspection types 
-
-# cant get the total to work 
-Select count(distinct inspection_id) as t from clean_inspections;
-
 
 Select inspection_type, 
          count(distinct inspection_id) as volume, 
-         round(count(distinct inspection_id) * 100/80040, 2) as percentage  
+         round(count(distinct inspection_id) * 100/(Select count(distinct inspection_id) as t from clean_inspections), 2) as percentage  
 from new_york_food_inspection.clean_inspections
 group by inspection_type 
 order by volume desc
 limit 10; 
 
-
-# overall violations per boro  
-select year (inspection_date2) as year,  boro, 
+# answer (33) 
+# overall violations per boro and year  
+select year (inspection_date) as year,  boro, 
         count(DISTINCT CAMIS) as restaurants, 
         sum(VIOLATION_CODE != "") as total_violations, 
         sum(CRITICAL_FLAG = "Critical") as critical, 
         sum(VIOLATION_CODE != "")/count(DISTINCT CAMIS) as violation_per_restaurant,    
         sum(CRITICAL_FLAG = "Critical")/count(DISTINCT CAMIS) as Critical_violation_per_restaurant  
 from new_york_food_inspection.clean_inspections
-group by year (inspection_date2), boro
+group by year (inspection_date), boro
 order by year, boro;
 
 # calculate the inspections and the violations per inspection for each cusine 
 
-with inspections as (select inspection_id, max(inspection_type) as inspect_type,  max(CUISINE_DESCRIPTION) as CUISINE_DESCRIPTION, count(violation_code) as violations, max(actions) as actions
+with inspections as (select inspection_id, max(inspection_type) as inspect_type,  max(CUISINE_DESCRIPTION) as CUISINE_type, count(violation_code) as violations, max(actions) as actions
 from new_york_food_inspection.clean_inspections
 group by  concat(camis, " ", inspection_date))
-select CUISINE_DESCRIPTION, count(inspection_id), sum(violations) as total_violations, sum(violations)/count(inspection_id) as violation_per_inspection   
+select CUISINE_type, count(inspection_id), sum(violations) as total_violations, sum(violations)/count(inspection_id) as violation_per_inspection   
 from inspections 
-group by CUISINE_DESCRIPTION
+group by CUISINE_type
 order by count(inspection_id) desc;
 
 
@@ -372,76 +502,73 @@ from new_york_food_inspection.clean_inspections
 order by violation_per_restuarant desc
 limit 5;
 
+# Answer (31)
+# find the 10 most common violations 
 select VIOLATION_CODE, 
 max(violation_description) as description, 
-count(*) as total_violations, 
-case max(CRITICAL_FLAG) 
-when "Not Critical" then "No"
-when "Critical" then "Yes" 
-end as critical
+sum(VIOLATION_CODE != "")  as total_violations, 
+max(CRITICAL_FLAG = "Critical")  as critical
 from new_york_food_inspection.clean_inspections 
 group by VIOLATION_CODE
 order by total_violations desc
 limit 10;
 
+# answer (
+# compare the violation codes and their distribution over the boros 
 select VIOLATION_CODE, 
-# max(violation_description) as description, 
-case max(CRITICAL_FLAG) 
-when "Not Critical" then "No"
-when "Critical" then "Yes" 
-end as critical,
-count(*) as total_violations, 
-sum(boro="Queens") as Queens, 
-sum(boro="Staten Island") as Staten_Island,
-sum(boro="Manhattan") as Manhattan, 
-sum(boro="Brooklyn") as  Brooklyn, 
-sum(boro="Bronx") as  Bronx
-
+ max(violation_description) as description, 
+ max(CRITICAL_FLAG = "Critical") as critical,
+sum(VIOLATION_CODE != "") as total_violations, 
+sum(boro="Queens" and VIOLATION_CODE != "") as Queens, 
+sum(boro="Staten Island" and VIOLATION_CODE != "") as Staten_Island,
+sum(boro="Manhattan" and VIOLATION_CODE != "") as Manhattan, 
+sum(boro="Brooklyn" and VIOLATION_CODE != "") as  Brooklyn, 
+sum(boro="Bronx" and VIOLATION_CODE != "") as  Bronx
 from new_york_food_inspection.clean_inspections 
-
 group by VIOLATION_CODE
 order by total_violations desc
 limit 10;
 
-# calculating the grade distribution per inspection boro 
 
-with a as (Select boro, count(distinct inspection_id) as a_grade from new_york_food_inspection.clean_inspections 
- where grade = "A"
- group by Boro), 
-b as (Select boro, count(distinct inspection_id) b_grade from new_york_food_inspection.clean_inspections 
- where grade = "B"
- group by Boro), 
- c as (Select boro, count(distinct inspection_id) c_grade from new_york_food_inspection.clean_inspections 
- where grade = "C"
- group by Boro), 
- all_grade as (Select boro, count(distinct inspection_id) as all_grade from new_york_food_inspection.clean_inspections 
- where grade in ( "A", "B","C")
- group by boro)
-select  a.boro, 
-          round(100 * a.a_grade/all_grade.all_grade, 2) as a ,  
-          round(100 * b.b_grade / all_grade.all_grade, 2) as b , 
-          round(100 * c.c_grade /all_grade.all_grade, 2)  as c   
-from a join  b on a.boro = b.boro join c on a.boro = c.boro join all_grade on a.boro = all_grade.boro
-order by a desc;
- 
-
-
+# Answer (41) 
 # calculating the grade distribution per cuisine 
-with a as (Select cuisine_type, count(distinct inspection_id) as a_grade from new_york_food_inspection.clean_inspections 
- where grade = "A"
- group by cuisine_type), 
-b as (Select cuisine_type, count(distinct inspection_id) b_grade from new_york_food_inspection.clean_inspections 
- where grade = "B"
- group by cuisine_type), 
- c as (Select cuisine_type, count(distinct inspection_id) c_grade from new_york_food_inspection.clean_inspections 
- where grade = "C"
- group by cuisine_type), 
- all_grade as (Select cuisine_type, count(distinct inspection_id) as all_grade from new_york_food_inspection.clean_inspections 
- where grade in ( "A", "B","C")
- group by cuisine_type)
-select  a.cuisine_type , a.a_grade/all_grade.all_grade  as a ,  b.b_grade/all_grade.all_grade  as b , c.c_grade /all_grade.all_grade   as c   
-from a join  b on a.cuisine_type = b.cuisine_type join c on a.cuisine_type= c.cuisine_type join all_grade on a.cuisine_type= all_grade.cuisine_type
-order by a desc;
+# assumption is that all inspection records have the same cuisone type 
+# if the grades differ for on inspection, than the lowest grade will be uses (for A and B only B will be used)  
+WITH insp AS (
+  SELECT inspection_id,
+         MAX(cuisine_type)  AS cuisine_type,
+         MAX(grade) AS grade
+  FROM new_york_food_inspection.clean_inspections
+  GROUP BY inspection_id
+)
+SELECT cuisine_type,
+       COUNT(inspection_id) AS graded_inspections,
+       ROUND(100 * SUM(grade = 'A') / COUNT(*), 2) AS pct_a,
+       ROUND(100 * SUM(grade = 'B') / COUNT(*), 2) AS pct_b,
+       ROUND(100 * SUM(grade = 'C') / COUNT(*), 2) AS pct_c
+FROM insp
+WHERE grade IN ('A','B','C') and cuisine_type is not null
+GROUP BY cuisine_type
+having graded_inspections > 100
+ORDER BY pct_a DESC; 
+
+# Answer (42)
+# find the average score per cusine type and show the 5 lowest cuisine types. Note that a low score is a good result  
+WITH insp AS (
+  SELECT inspection_id,
+         max(cuisine_type) AS cuisine_type,
+         avg(score_num) AS score
+  FROM new_york_food_inspection.clean_inspections
+  where cuisine_type is not NULL
+  GROUP BY inspection_id
+)
+select cuisine_type, avg(score) as score, count(inspection_id) as inspections 
+from insp
+group by cuisine_type
+having count(inspection_id) >= 100
+order by score 
+limit 5;
+
 
 ### investigating the neighbourhood 
 
@@ -457,6 +584,8 @@ GROUP BY nta, boro
 ORDER BY restaurants DESC
 LIMIT 20;
 
+# answer (33) 
+# calculate the rate of critical violations 
 SELECT nta,
        boro,
        COUNT(DISTINCT camis) AS restaurants,
@@ -471,30 +600,10 @@ HAVING COUNT(DISTINCT camis) >= 50
 ORDER BY violations_per_inspection DESC
 LIMIT 15;
 
-CREATE TABLE nta_names (
-    nta_code TEXT,
-    nta_name TEXT
-);
 
+# decoding the neighbourbourhood codes intop names using the avove result 
 
-INSERT INTO nta_names (nta_code, nta_name) VALUES
-('BK27', 'Bath Beach'),
-('BK41', 'Kensington'),
-('BK44', 'Madison'),
-('BX07', 'Bronxdale'),
-('BX40', 'Fordham South'),
-('QN22', 'Flushing'),
-('QN25', 'Corona'),
-('QN26', 'North Corona'),
-('QN28', 'Jackson Heights'),
-('QN29', 'Elmhurst'),
-('QN35', 'Briarwood-Jamaica Hills'),
-('QN50', 'Sunnyside-Long Island City'),
-('QN51', 'Murray Hill'),
-('QN63', 'Woodside'),
-('QN68', 'Queensbridge-Ravenswood-Long Island City');
-
-SELECT n.nta_name AS neighborhood,
+SELECT n.`Geographic Area - Neighborhood Tabulation Area (NTA)* Name` AS neighborhood,
        c.boro,
        COUNT(DISTINCT c.camis) AS restaurants,
        COUNT(DISTINCT c.inspection_id) AS inspections,
@@ -502,8 +611,46 @@ SELECT n.nta_name AS neighborhood,
        ROUND(SUM(c.violation_code <> '') / COUNT(DISTINCT c.inspection_id), 2) AS violations_per_inspection,
        ROUND(100 * SUM(c.critical_flag = 'Critical') / SUM(c.violation_code <> ''), 1) AS critical_share_pct
 FROM new_york_food_inspection.clean_inspections c
-JOIN nta_names n ON c.nta = n.nta_code
+JOIN nta_new_york_city n ON c.nta = n.`Geographic Area - Neighborhood Tabulation Area (NTA)* Code`
 WHERE c.nta <> ''
-GROUP BY n.nta_name, c.boro
+GROUP BY n.`Geographic Area - Neighborhood Tabulation Area (NTA)* Name`, c.boro
 HAVING COUNT(DISTINCT c.camis) >= 50
 ORDER BY violations_per_inspection DESC;
+
+
+#Answer (43) 
+
+Select cuisine_type, ROUND(100 * SUM(critical_flag = 'Critical') / SUM(violation_code <> ''), 1) AS critical_share_pct
+from new_york_food_inspection.clean_inspections
+where cuisine_type is not NULL
+group by cuisine_type
+order by critical_share_pct desc
+limit 10; 
+
+
+#Answer 52
+WITH insp AS (
+  SELECT inspection_id,
+         MAX(year(inspection_date)) AS year,
+         MAX(month(inspection_date)) AS month,
+         MAX(score_num) AS score
+  FROM new_york_food_inspection.clean_inspections
+  GROUP BY inspection_id)
+  
+Select  avg(score), (year - 2022) * 12 + month as running_month 
+from insp
+group by (year - 2022) * 12 + month
+order by running_month;
+
+with NTA_score as (Select  avg(score) as score, year (inspection_date) as year, NTA 
+from new_york_food_inspection.clean_inspections
+group by year (inspection_date), NTA
+having score > 25 and count(distinct inspection_Id) > 25 and NTA <> "")
+select NTA,  max(n.`Geographic Area - Neighborhood Tabulation Area (NTA)* Name`), max(n.`Geographic Area - Borough`), count(score) as placement
+from NTA_score join new_york_food_inspection.nta_new_york_city as n on NTA_score.NTA = n.`Geographic Area - Neighborhood Tabulation Area (NTA)* Code`
+group by NTA
+order by placement desc
+limit 10;
+
+
+
